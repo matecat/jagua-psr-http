@@ -1,0 +1,15 @@
+# Every dot file and dot directory is ignored; the ones the repository needs are listed below
+.*
+!.gitignore
+!.gitattributes
+!.github/
+!.gitkeep
+
+# Composer
+composer.lock
+composer.phar
+vendor/
+
+# Generated reports
+report/
+/coverage.clover
