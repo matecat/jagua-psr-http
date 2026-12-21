@@ -10,12 +10,14 @@ declare(strict_types=1);
 
 namespace Matecat\Jagua\PsrHttp\Tests;
 
+use Countable;
 use InvalidArgumentException;
 use LogicException;
 use Matecat\Jagua\PsrHttp\JaguaRequestHandler;
 use Matecat\Jagua\PsrHttp\RouterConfigurationException;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\AbstractHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\EchoHandler;
+use Matecat\Jagua\PsrHttp\Tests\Fixtures\GreetingHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\NotAHandler;
 use Matecat\Jagua\Router;
 use Matecat\Jagua\Routes\RouteCacheState;
@@ -81,14 +83,14 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
 
     /**
      * A cached closure route or a setup call makes the route file run on every request: the handler throws, whatever
-     * the route
+     * the path, before it looks for a route
      *
      * @param callable(Router): void $extra The route file line that makes the cache replay it
      *
      * @throws Throwable
      */
     #[DataProvider('replayedRouteFiles')]
-    public function testAReplayedRouteFileThrows(callable $extra, RouteCacheState $state): void
+    public function testAReplayedRouteFileThrows(callable $extra, RouteCacheState $state, string $path): void
     {
         $routes = static function (Router $router) use ($extra): void {
             self::routeFile($router);
@@ -103,15 +105,15 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
             'The route cache is in state ' . $state->name . ': the route file runs on every request. Remove closure'
             . ' routes and the onError(), onHttpError(), afterDispatch() and setLazyCallbackFactory() calls',
         );
-        $this->handle($second, '/users/7');
+        $this->handle($second, $path);
     }
 
     /**
-     * @return array<string, array{callable(Router): void, RouteCacheState}>
+     * @return array<string, array{callable(Router): void, RouteCacheState, string}>
      */
     public static function replayedRouteFiles(): array
     {
-        return [
+        $extras = [
             'closure route' => [
                 static fn(Router $router) => $router->get('/debug', static fn() => ''),
                 RouteCacheState::ReplayClosures,
@@ -121,6 +123,13 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
                 RouteCacheState::ReplaySetup,
             ],
         ];
+        $rows = [];
+        foreach ($extras as $name => [$extra, $state]) {
+            $rows[$name . ', routed path'] = [$extra, $state, '/users/7'];
+            $rows[$name . ', path without a route'] = [$extra, $state, '/posts'];
+        }
+
+        return $rows;
     }
 
     /**
@@ -175,8 +184,7 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
     #[DataProvider('callbacksThatAreNotHandlers')]
     public function testARouteThatDoesNotNameAHandlerThrows(callable|array $callback, string $named): void
     {
-        $router = new Router();
-        $router->with('/api', static fn(Router $router) => $router->get('/users/[i:id]', $callback));
+        $router = self::apiRouter($callback);
 
         $this->expectException(RouterConfigurationException::class);
         $this->expectExceptionMessage(
@@ -197,24 +205,55 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
             'controller method' => [[NotAHandler::class, 'show'], NotAHandler::class . '::show'],
             'method in another case' => [[EchoHandler::class, 'HANDLE'], EchoHandler::class . '::HANDLE'],
             'class without the interface' => [[NotAHandler::class, 'handle'], NotAHandler::class . '::handle'],
+            'interface that is not a handler' => [[Countable::class, 'handle'], Countable::class . '::handle'],
         ];
     }
 
     /**
-     * An abstract handler with no container entry cannot be built with new: the handler throws and says so
+     * A route that names a class that does not exist throws, naming the route and the class
      *
      * @throws Throwable
      */
-    public function testAnAbstractHandlerWithoutAContainerEntryThrows(): void
+    public function testARouteThatNamesAMissingClassThrows(): void
     {
-        $router = new Router();
-        $router->get('/users/[i:id]', [AbstractHandler::class, 'handle']);
+        $router = self::apiRouter(['App\\Missing\\Handler', 'handle']);
 
         $this->expectException(RouterConfigurationException::class);
         $this->expectExceptionMessage(
-            AbstractHandler::class . ' cannot be built with new: give the container an entry for it',
+            'Route "/api/users/[i:id]" names App\\Missing\\Handler, which does not exist: check the class name and'
+            . ' the autoloader',
         );
+        $this->handle($router, '/api/users/7');
+    }
+
+    /**
+     * A handler new cannot build, with no container entry, throws and says so: an abstract class, or a class whose
+     * constructor has required arguments
+     *
+     * @param class-string<RequestHandlerInterface> $class
+     *
+     * @throws Throwable
+     */
+    #[DataProvider('handlersNewCannotBuild')]
+    public function testAHandlerNewCannotBuildWithoutAContainerEntryThrows(string $class): void
+    {
+        $router = new Router();
+        $router->get('/users/[i:id]', [$class, 'handle']);
+
+        $this->expectException(RouterConfigurationException::class);
+        $this->expectExceptionMessage($class . ' cannot be built with new: give the container an entry for it');
         $this->handle($router, '/users/7');
+    }
+
+    /**
+     * @return array<string, array{class-string<RequestHandlerInterface>}>
+     */
+    public static function handlersNewCannotBuild(): array
+    {
+        return [
+            'abstract class' => [AbstractHandler::class],
+            'required constructor argument' => [GreetingHandler::class],
+        ];
     }
 
     /**
@@ -225,6 +264,21 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
     private static function routeFile(Router $router): void
     {
         $router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+    }
+
+    /**
+     * A Router with one route, /users/[i:id] in a with('/api') block, to the callback
+     *
+     * @param callable|array{string, string} $callback
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function apiRouter(callable|array $callback): Router
+    {
+        $router = new Router();
+        $router->with('/api', static fn(Router $router) => $router->get('/users/[i:id]', $callback));
+
+        return $router;
     }
 
     /**

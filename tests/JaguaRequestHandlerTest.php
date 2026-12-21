@@ -19,6 +19,7 @@ use Matecat\Jagua\PsrHttp\Tests\Fixtures\EchoHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\GreetingHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\OtherEchoHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\ThrowingHandler;
+use Matecat\Jagua\Request;
 use Matecat\Jagua\Router;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -67,17 +68,42 @@ final class JaguaRequestHandlerTest extends TestCase
     }
 
     /**
-     * A param is decoded with rawurldecode(), as Jagua's dispatch does: "%20" and "%2F" are decoded, "+" stays
+     * A route gives a handler the params Jagua's own dispatch gives a Jagua route on the same URI: each value is
+     * rawurldecode()d ("%20" and "%2F" are decoded, "+" stays), an absent optional param and the numbered groups of
+     * a custom regex route set nothing
+     *
+     * @param array<string, string> $expected
      *
      * @throws Throwable
      */
-    public function testParamsArePercentDecodedLikeJaguaDispatch(): void
+    #[DataProvider('routeParams')]
+    public function testParamsAreTheOnesJaguaDispatchGives(string $route, string $uri, array $expected): void
     {
-        $this->router->get('/files/[:name]', [EchoHandler::class, 'handle']);
+        $jagua = new Router();
+        $named = null;
+        $jagua->get($route, static function (Request $request) use (&$named): void {
+            $named = $request->paramsNamed()->all();
+        });
+        $this->router->get($route, [EchoHandler::class, 'handle']);
 
-        $this->assertSame(['name' => 'a b'], $this->attributesFor('/files/a%20b'));
-        $this->assertSame(['name' => 'a/b'], $this->attributesFor('/files/a%2Fb'));
-        $this->assertSame(['name' => 'a+b'], $this->attributesFor('/files/a+b'));
+        $jagua->handle(new Request(server: ['REQUEST_URI' => $uri, 'REQUEST_METHOD' => 'GET'], body: ''));
+
+        $this->assertSame($expected, $named);
+        $this->assertSame($expected, $this->attributesFor($uri));
+    }
+
+    /**
+     * @return array<string, array{string, string, array<string, string>}>
+     */
+    public static function routeParams(): array
+    {
+        return [
+            'space' => ['/files/[:name]', '/files/a%20b', ['name' => 'a b']],
+            'slash' => ['/files/[:name]', '/files/a%2Fb', ['name' => 'a/b']],
+            'plus' => ['/files/[:name]', '/files/a+b', ['name' => 'a+b']],
+            'absent optional param' => ['/posts/[i:page]?', '/posts', []],
+            'numbered group' => ['@^/n/(\d+)$', '/n/5', []],
+        ];
     }
 
     /**
@@ -92,18 +118,6 @@ final class JaguaRequestHandlerTest extends TestCase
         $response = $this->handle($this->request('GET', '/posts')->withAttribute('page', 'set-before'));
 
         $this->assertSame(['page' => 'set-before'], self::attributes($response));
-    }
-
-    /**
-     * The numbered groups of a custom regex route are not attributes: only named params are
-     *
-     * @throws Throwable
-     */
-    public function testIntegerCapturesAreNotAttributes(): void
-    {
-        $this->router->get('@^/n/(\d+)$', [EchoHandler::class, 'handle']);
-
-        $this->assertSame([], $this->attributesFor('/n/5'));
     }
 
     /**

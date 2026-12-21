@@ -37,8 +37,18 @@ use RuntimeException;
  * the response stay PSR-7: nothing is converted to Jagua's messages.
  *
  * It throws RouterConfigurationException for what it cannot serve: a route cache that makes the route file run on
- * every request, matched Jagua middleware, a matched route that names no handler, and a container entry for the
- * handler that is not a RequestHandlerInterface.
+ * every request, matched Jagua middleware, a matched route that names no handler or a class that does not exist, a
+ * handler that new cannot build and the container has no entry for, and a container entry for the handler that is
+ * not a RequestHandlerInterface.
+ *
+ * Worth knowing when writing a handler or a route file:
+ * - A route param replaces a request attribute of the same name, as withAttribute() does: a value set by a middleware
+ *   before the handler is lost. An optional param absent from the URI sets nothing and keeps it.
+ * - Params are rawurldecode()d, so a value may hold "/", "..", control characters or bytes that are not UTF-8.
+ *   Validate each one where it is used, or restrict it in the route ([i:id], [a:slug]).
+ * - Without a route cache, or while the cache records, the route file runs but onError(), onHttpError(),
+ *   afterDispatch() and setLazyCallbackFactory() have no effect: nothing reports them. Only the replayed cache
+ *   states throw.
  */
 final readonly class JaguaRequestHandler implements RequestHandlerInterface
 {
@@ -46,8 +56,8 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
      * @param Router                   $router          The router that holds the routes
      * @param ResponseFactoryInterface $responseFactory Builds the answers no route gives
      * @param ContainerInterface|null  $container       Builds the handlers it has; the others are built directly
-     *                                                  with new, so a handler with constructor arguments needs an
-     *                                                  entry in it
+     *                                                  with new, so a handler with required constructor arguments
+     *                                                  needs an entry in it
      */
     public function __construct(
         private Router $router,
@@ -154,8 +164,8 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     /**
      * The handler: from the container when it has the class, else built with new
      *
-     * Only the new branch needs a class that can be built: a container may give a handler for an abstract class or
-     * an interface.
+     * Only the new branch needs a class that can be built with no arguments: a container may give a handler for an
+     * abstract class, an interface or a class with required constructor arguments.
      *
      * @param ReflectionClass<RequestHandlerInterface> $handlerClass The class the route names
      *
@@ -165,7 +175,9 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     {
         $class = $handlerClass->getName();
         if ($this->container === null || !$this->container->has($class)) {
-            if (!$handlerClass->isInstantiable()) {
+            // A class with no constructor gives null, which is not > 0
+            $required = $handlerClass->getConstructor()?->getNumberOfRequiredParameters();
+            if (!$handlerClass->isInstantiable() || $required > 0) {
                 throw new RouterConfigurationException(sprintf(
                     '%s cannot be built with new: give the container an entry for it',
                     $class,
@@ -205,6 +217,14 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
             if ($method === 'handle' && is_subclass_of($class, RequestHandlerInterface::class)) {
                 return new ReflectionClass($class);
             }
+
+            if (!class_exists($class) && !interface_exists($class)) {
+                throw new RouterConfigurationException(sprintf(
+                    'Route "%s" names %s, which does not exist: check the class name and the autoloader',
+                    self::pathOf($route),
+                    $class,
+                ));
+            }
         }
 
         throw new RouterConfigurationException(sprintf(
@@ -228,7 +248,7 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
      * are skipped, an optional param absent from the URI (null) sets nothing, and each value is rawurldecode()d
      *
      * The rules copy the private Router::mergeRouteParams() of Jagua, so a route gives its handler the same values
-     * under both. Keep them in step with it: testParamsArePercentDecodedLikeJaguaDispatch pins them here.
+     * under both. JaguaRequestHandlerTest runs both dispatches and fails when they part.
      *
      * @param array<int|string, string|null> $params The params the route captured
      */

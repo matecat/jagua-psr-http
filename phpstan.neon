@@ -22,6 +22,6 @@ parameters:
             # Jagua lists these as unchecked: each reports a bug or a deploy error to fix, not a condition to catch
             - Matecat\Jagua\Exceptions\InvalidRouteOrdinalException
             - Matecat\Jagua\Exceptions\RouteCacheException
-            # A route file to fix, as the two above
+            # A route file or a container setup to fix, as the two above
             - Matecat\Jagua\PsrHttp\RouterConfigurationException
     treatPhpDocTypesAsCertain: false
