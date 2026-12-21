@@ -1,8 +1,10 @@
-# CI for jagua-psr-http: PHPStan and PHPUnit on each supported PHP version, then mutation testing and SonarCloud.
+# CI for jagua-psr-http: PHPStan and PHPUnit on each supported PHP version, then mutation testing, SonarCloud
+# and, on pull requests, the Test-Guard gate.
 #
 # Runs on every push to master and on every pull request to master.
 # Required secrets: SONAR_TOKEN (https://sonarcloud.io/account/security) for SonarCloud,
 # STRYKER_DASHBOARD_API_KEY (https://dashboard.stryker-mutator.io) for the mutation badge.
+# Optional, for Test-Guard: GEMINI_API_KEY, TEST_GUARD_PRIVATE_KEY and the TEST_GUARD_CLIENT_ID variable.
 name: Tests
 
 on:
@@ -70,7 +72,7 @@ jobs:
           retention-days: 1
 
   # Mutation testing with Infection (config in infection.json5).
-  #   pull_request: mutates only the lines the PR adds or changes and fails below 80% MSI.
+  #   pull_request: mutates only the lines the PR adds or changes; the test-guard job judges the report.
   #   push to master: mutates the whole src/ and fails below 95% MSI, a stricter gate than the 80% per change.
   mutation:
     name: Mutation testing (Infection)
@@ -112,7 +114,6 @@ jobs:
         run: >-
           ./vendor/bin/infection --threads=max --no-progress
           --git-diff-lines --git-diff-base=origin/${{ github.base_ref }}
-          --min-msi=80 --ignore-msi-with-no-mutations
 
       - name: Run Infection on the whole source (push)
         if: github.event_name != 'pull_request'
@@ -159,3 +160,62 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Test-Guard (https://github.com/Ostico/test-guard): on each PR, fails when the changed lines of src/ are not
+  # tested. It reads the Infection report of the mutation job (below 80% covered MSI fails), the diff coverage
+  # of PHP 8.3 and, with GEMINI_API_KEY set, asks a model about the files the first two cannot settle.
+  # Comments on the PR as the Test-Guard app when TEST_GUARD_CLIENT_ID and TEST_GUARD_PRIVATE_KEY are set.
+  test-guard:
+    name: Test adequacy gate
+    runs-on: ubuntu-24.04
+    needs: [ tests, mutation ]
+    # Runs even when Infection fails, so the PR comment lists the survived mutants
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+
+    steps:
+      - name: Checkout repository (full history for the diff)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download coverage artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-report
+
+      # Missing when the PR changes no line of src/: Test-Guard then reads mutation-paths and skips Layer 0
+      - name: Download mutation report
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: mutation-report
+          path: mutation-report
+
+      - name: Mint Test-Guard app token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        continue-on-error: true
+        with:
+          client-id: ${{ vars.TEST_GUARD_CLIENT_ID }}
+          private-key: ${{ secrets.TEST_GUARD_PRIVATE_KEY }}
+
+      - name: Test Guard
+        uses: ostico/test-guard@v2
+        with:
+          github-token: ${{ steps.app-token.outputs.token || github.token }}
+          coverage-file: coverage.xml
+          coverage-threshold: '80'
+          mutation-report: mutation-report/infection.json
+          mutation-paths: 'src/**/*.php'
+          mutation-threshold: '80'
+          ai-enabled: 'true'
+          ai-api-key: ${{ secrets.GEMINI_API_KEY }}
+          ai-base-url: 'https://generativelanguage.googleapis.com/v1beta/openai/'
+          ai-model: 'gemini-3.1-flash-lite'
+          ai-reasoning-effort: 'low'
+          ai-temperature: '1.0'
+          ai-max-input-tokens: '32000'
