@@ -1,0 +1,27 @@
+parameters:
+    level: 8
+    paths:
+        - src
+        - tests
+    # Flag @throws \Exception on public/protected methods when only
+    # a narrower exception (e.g. \InvalidArgumentException) is thrown
+    checkTooWideThrowTypesInProtectedAndPublicMethods: true
+    exceptions:
+        check:
+            # Report when code throws an exception that has no
+            # matching @throws tag in the method's PHPDoc
+            missingCheckedExceptionInThrows: true
+            # Report when @throws declares a broader type than
+            # what is actually thrown (applies to all methods)
+            tooWideThrowType: true
+        uncheckedExceptionClasses:
+            - PHPUnit\Framework\Exception
+            - PHPUnit\Framework\ExpectationFailedException
+            - PHPUnit\Framework\GeneratorNotSupportedException
+            - PHPUnit\Framework\InvalidArgumentException
+            # Jagua lists these as unchecked: each reports a bug or a deploy error to fix, not a condition to catch
+            - Matecat\Jagua\Exceptions\InvalidRouteOrdinalException
+            - Matecat\Jagua\Exceptions\RouteCacheException
+            # A route file or a container setup to fix, as the two above
+            - Matecat\Jagua\PsrHttp\RouterConfigurationException
+    treatPhpDocTypesAsCertain: false
