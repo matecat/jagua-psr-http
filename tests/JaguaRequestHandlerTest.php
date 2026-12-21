@@ -14,6 +14,7 @@ use InvalidArgumentException;
 use JsonException;
 use Matecat\Jagua\PsrHttp\JaguaRequestHandler;
 use Matecat\Jagua\PsrHttp\RouterConfigurationException;
+use Matecat\Jagua\PsrHttp\Tests\Fixtures\AbstractHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\EchoHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\GreetingHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\OtherEchoHandler;
@@ -168,33 +169,27 @@ final class JaguaRequestHandlerTest extends TestCase
     }
 
     /**
-     * No route on the path: an empty 404
+     * No route on the path, or a path its route pattern rejects ("abc" is no integer): an empty 404 without Allow
      *
      * @throws Throwable
      */
-    public function testNoRouteOnThePathGives404(): void
+    #[DataProvider('pathsWithoutARoute')]
+    public function testAPathWithoutARouteGives404(string $path): void
     {
         $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
 
-        $response = $this->handle($this->request('GET', '/posts'));
+        $response = $this->handle($this->request('GET', $path));
 
         $this->assertEmptyAnswer(404, $response);
         $this->assertFalse($response->hasHeader('Allow'));
     }
 
     /**
-     * A path whose route pattern rejects it ("abc" is no integer) has no route either: a 404 without Allow
-     *
-     * @throws Throwable
+     * @return array<string, array{string}>
      */
-    public function testAPathTheRoutePatternRejectsGives404(): void
+    public static function pathsWithoutARoute(): array
     {
-        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
-
-        $response = $this->handle($this->request('GET', '/users/abc'));
-
-        $this->assertEmptyAnswer(404, $response);
-        $this->assertFalse($response->hasHeader('Allow'));
+        return ['no route on the path' => ['/posts'], 'pattern rejects the path' => ['/users/abc']];
     }
 
     /**
@@ -343,6 +338,22 @@ final class JaguaRequestHandlerTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame('hi', (string)$response->getBody());
+    }
+
+    /**
+     * A route may name an abstract handler class when the container has an entry for it
+     *
+     * @throws Throwable
+     */
+    public function testTheContainerBuildsAnAbstractHandler(): void
+    {
+        $this->router->get('/users/[i:id]', [AbstractHandler::class, 'handle']);
+        $container = self::container([AbstractHandler::class => new EchoHandler()]);
+
+        $response = $this->handle($this->request('GET', '/users/7'), $container);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(EchoHandler::class, $response->getHeaderLine('X-Handler'));
     }
 
     /**

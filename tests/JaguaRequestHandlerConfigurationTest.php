@@ -197,8 +197,24 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
             'controller method' => [[NotAHandler::class, 'show'], NotAHandler::class . '::show'],
             'method in another case' => [[EchoHandler::class, 'HANDLE'], EchoHandler::class . '::HANDLE'],
             'class without the interface' => [[NotAHandler::class, 'handle'], NotAHandler::class . '::handle'],
-            'abstract handler' => [[AbstractHandler::class, 'handle'], AbstractHandler::class . '::handle'],
         ];
+    }
+
+    /**
+     * An abstract handler with no container entry cannot be built with new: the handler throws and says so
+     *
+     * @throws Throwable
+     */
+    public function testAnAbstractHandlerWithoutAContainerEntryThrows(): void
+    {
+        $router = new Router();
+        $router->get('/users/[i:id]', [AbstractHandler::class, 'handle']);
+
+        $this->expectException(RouterConfigurationException::class);
+        $this->expectExceptionMessage(
+            AbstractHandler::class . ' cannot be built with new: give the container an entry for it',
+        );
+        $this->handle($router, '/users/7');
     }
 
     /**

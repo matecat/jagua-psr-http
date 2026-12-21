@@ -13,7 +13,7 @@ namespace Matecat\Jagua\PsrHttp\Tests\Fixtures;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
- * A handler class that cannot be built: a route that names it names no handler
+ * A handler class that cannot be built with new: only a container entry can serve a route that names it
  */
 abstract class AbstractHandler implements RequestHandlerInterface
 {

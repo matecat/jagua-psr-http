@@ -25,6 +25,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use ReflectionClass;
+use ReflectionException;
 use RuntimeException;
 
 /**
@@ -58,6 +59,7 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     /**
      * @throws ContainerExceptionInterface
      * @throws InvalidArgumentException
+     * @throws ReflectionException Declared by ReflectionClass; not thrown, is_subclass_of() is checked first
      * @throws RoutePathCompilationException
      * @throws RuntimeException
      */
@@ -76,15 +78,32 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
 
         self::rejectMiddleware($result);
 
-        // The methods of the routes that match the path only, for the Allow header
-        $allowed = [];
+        // The first route whose path and method both match runs
         foreach ($result->routes as $ordinal => $route) {
             if (isset($result->params[$ordinal])) {
-                $class = self::handlerClass($this->router->routeSource($ordinal), $route);
-                $handler = $this->handlerFor($class);
+                $handlerClass = self::handlerClass($this->router->routeSource($ordinal), $route);
+                $handler = $this->handlerFor($handlerClass);
 
                 return $handler->handle(self::withParams($request, $result->params[$ordinal]));
             }
+        }
+
+        return $this->noRouteAnswer($request, $result->routes);
+    }
+
+    /**
+     * The answer when no route runs: 404 when no route matches the path, else 405 with the Allow methods
+     *
+     * As Jagua answers it, OPTIONS (compared as sent) with no OPTIONS route gets a 200 that lists the methods.
+     *
+     * @param array<int, Route> $routes The routes that match the path only, whatever the method
+     *
+     * @throws InvalidArgumentException
+     */
+    private function noRouteAnswer(ServerRequestInterface $request, array $routes): ResponseInterface
+    {
+        $allowed = [];
+        foreach ($routes as $route) {
             foreach ((array)$route->method as $method) {
                 // Only the keys are read, so storing false is an equivalent mutant.
                 // @infection-ignore-all
@@ -96,7 +115,6 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
             return $this->responseFactory->createResponse(404);
         }
 
-        // As Jagua answers it: OPTIONS (compared as sent) with no OPTIONS route gets a 200 that lists the methods
         return $this->responseFactory
             ->createResponse($request->getMethod() === HttpMethod::OPTIONS->value ? 200 : 405)
             ->withHeader('Allow', implode(', ', array_keys($allowed)));
@@ -136,13 +154,24 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     /**
      * The handler: from the container when it has the class, else built with new
      *
-     * @param class-string<RequestHandlerInterface> $class The class the route names
+     * Only the new branch needs a class that can be built: a container may give a handler for an abstract class or
+     * an interface.
+     *
+     * @param ReflectionClass<RequestHandlerInterface> $handlerClass The class the route names
      *
      * @throws ContainerExceptionInterface
      */
-    private function handlerFor(string $class): RequestHandlerInterface
+    private function handlerFor(ReflectionClass $handlerClass): RequestHandlerInterface
     {
+        $class = $handlerClass->getName();
         if ($this->container === null || !$this->container->has($class)) {
+            if (!$handlerClass->isInstantiable()) {
+                throw new RouterConfigurationException(sprintf(
+                    '%s cannot be built with new: give the container an entry for it',
+                    $class,
+                ));
+            }
+
             return new $class();
         }
 
@@ -163,22 +192,18 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
      * The Handler class a route registered with [Handler::class, 'handle'] names; throws for any other callback
      *
      * @param string|array{string, string}|null $source The callback of the route, as Router::routeSource() gives it
-     * @param Route                             $route  The route, for the message
+     * @param Route $route The route, for the message
      *
-     * @return class-string<RequestHandlerInterface>
+     * @return ReflectionClass<RequestHandlerInterface>
+     * @throws ReflectionException Declared by ReflectionClass; not thrown, is_subclass_of() is checked first
      */
-    private static function handlerClass(string|array|null $source, Route $route): string
+    private static function handlerClass(string|array|null $source, Route $route): ReflectionClass
     {
         if (is_array($source)) {
             [$class, $method] = $source;
-            // Only the exact name "handle" is accepted, as the message says, though PHP would call "HANDLE" too.
-            // A Handler must be a class that can be built: an abstract class or an interface cannot.
-            if (
-                $method === 'handle'
-                && is_subclass_of($class, RequestHandlerInterface::class)
-                && (new ReflectionClass($class))->isInstantiable()
-            ) {
-                return $class;
+            // Only the exact name "handle" is accepted, as the message says, though PHP would call "HANDLE" too
+            if ($method === 'handle' && is_subclass_of($class, RequestHandlerInterface::class)) {
+                return new ReflectionClass($class);
             }
         }
 
