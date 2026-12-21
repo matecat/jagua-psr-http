@@ -19,6 +19,7 @@ use Matecat\Jagua\PsrHttp\Tests\Fixtures\ThrowingHandler;
 use Matecat\Jagua\Router;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -161,6 +162,154 @@ final class JaguaRequestHandlerTest extends TestCase
     }
 
     /**
+     * No route on the path: an empty 404
+     *
+     * @throws Throwable
+     */
+    public function testNoRouteOnThePathGives404(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('GET', '/posts'));
+
+        $this->assertEmptyAnswer(404, $response);
+        $this->assertFalse($response->hasHeader('Allow'));
+    }
+
+    /**
+     * A path whose route pattern rejects it ("abc" is no integer) has no route either: a 404 without Allow
+     *
+     * @throws Throwable
+     */
+    public function testAPathTheRoutePatternRejectsGives404(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('GET', '/users/abc'));
+
+        $this->assertEmptyAnswer(404, $response);
+        $this->assertFalse($response->hasHeader('Allow'));
+    }
+
+    /**
+     * Routes on the path with other methods: an empty 405 whose Allow lists their methods
+     *
+     * @throws Throwable
+     */
+    public function testAnotherMethodOnThePathGives405WithAllow(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+        $this->router->delete('/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('PUT', '/users/7'));
+
+        $this->assertEmptyAnswer(405, $response);
+        $this->assertSame('GET, DELETE', $response->getHeaderLine('Allow'));
+    }
+
+    /**
+     * HEAD matches GET routes only: on a POST-only path it gets a 405 that allows POST
+     *
+     * @throws Throwable
+     */
+    public function testHeadOnAPostOnlyPathGives405(): void
+    {
+        $this->router->post('/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('HEAD', '/users/7'));
+
+        $this->assertEmptyAnswer(405, $response);
+        $this->assertSame('POST', $response->getHeaderLine('Allow'));
+    }
+
+    /**
+     * Allow names each method once, in registration order
+     *
+     * @throws Throwable
+     */
+    public function testAllowListsEachMethodOnce(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+        $this->router->post('/users/[i:id]', [EchoHandler::class, 'handle']);
+        $this->router->get('/users/[i:id]', [OtherEchoHandler::class, 'handle']);
+        $this->router->respond(['PATCH', 'POST'], '/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('PUT', '/users/7'));
+
+        $this->assertSame('GET, POST, PATCH', $response->getHeaderLine('Allow'));
+    }
+
+    /**
+     * OPTIONS with no OPTIONS route on the path: an empty 200 whose Allow lists the methods, as Jagua answers it
+     *
+     * @throws Throwable
+     */
+    public function testOptionsWithoutAnOptionsRouteGives200WithAllow(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('OPTIONS', '/users/7'));
+
+        $this->assertEmptyAnswer(200, $response);
+        $this->assertSame('GET', $response->getHeaderLine('Allow'));
+    }
+
+    /**
+     * An OPTIONS route runs its handler like any other route
+     *
+     * @throws Throwable
+     */
+    public function testAnOptionsRouteRunsItsHandler(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+        $this->router->options('/users/[i:id]', [OtherEchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('OPTIONS', '/users/7'));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(OtherEchoHandler::class, $response->getHeaderLine('X-Handler'));
+    }
+
+    /**
+     * Jagua compares the method as sent: "get" runs no GET route and "options" is no OPTIONS request, so both get a
+     * 405 that allows GET
+     *
+     * @throws Throwable
+     */
+    #[DataProvider('lowercaseMethods')]
+    public function testAMethodInAnotherCaseGives405(string $method): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request($method, '/users/7'));
+
+        $this->assertEmptyAnswer(405, $response);
+        $this->assertSame('GET', $response->getHeaderLine('Allow'));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function lowercaseMethods(): array
+    {
+        return ['get' => ['get'], 'options' => ['options']];
+    }
+
+    /**
+     * A NUL byte in the path: an empty 400, before any route runs
+     *
+     * @throws Throwable
+     */
+    public function testANulByteGives400(): void
+    {
+        $this->router->get('/users/[:id]', [ThrowingHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('GET', '/users/%00'));
+
+        $this->assertEmptyAnswer(400, $response);
+    }
+
+    /**
      * An exception from the route handler leaves the request handler as it is
      *
      * @throws Throwable
@@ -172,6 +321,15 @@ final class JaguaRequestHandlerTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('handler');
         $this->handle($this->request('GET', '/boom'));
+    }
+
+    /**
+     * The response has the status and no body: an answer the request handler built itself
+     */
+    private function assertEmptyAnswer(int $status, ResponseInterface $response): void
+    {
+        $this->assertSame($status, $response->getStatusCode());
+        $this->assertSame('', (string)$response->getBody());
     }
 
     private function request(string $method, string $uri): ServerRequestInterface

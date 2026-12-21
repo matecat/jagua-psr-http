@@ -10,8 +10,10 @@ declare(strict_types=1);
 
 namespace Matecat\Jagua\PsrHttp;
 
+use InvalidArgumentException;
 use Matecat\Jagua\Exceptions\HttpException;
 use Matecat\Jagua\Exceptions\RoutePathCompilationException;
+use Matecat\Jagua\HttpMethod;
 use Matecat\Jagua\Router;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -40,7 +42,7 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     }
 
     /**
-     * @throws HttpException
+     * @throws InvalidArgumentException
      * @throws RoutePathCompilationException
      * @throws RuntimeException
      */
@@ -48,20 +50,48 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     {
         // Jagua paths start with "/": a PSR-7 URI with an authority may have an empty path
         $path = $request->getUri()->getPath();
-        $result = $this->router->match($path === '' ? '/' : $path, $request->getMethod());
-
-        foreach (array_keys($result->routes) as $ordinal) {
-            if (!isset($result->params[$ordinal])) {
-                continue;
-            }
-            /** @var array{class-string<RequestHandlerInterface>, string} $source */
-            $source = $this->router->routeSource($ordinal);
-            $handler = new $source[0]();
-
-            return $handler->handle(self::withParams($request, $result->params[$ordinal]));
+        try {
+            $result = $this->router->match($path === '' ? '/' : $path, $request->getMethod());
+        } catch (HttpException $e) {
+            // A NUL byte in the path: a 400
+            return $this->responseFactory->createResponse($e->getCode());
         }
 
-        return $this->responseFactory->createResponse(404);
+        // The methods of the routes that match the path only, for the Allow header
+        $allowed = [];
+        foreach ($result->routes as $ordinal => $route) {
+            if (isset($result->params[$ordinal])) {
+                return $this->handlerOf($ordinal)->handle(self::withParams($request, $result->params[$ordinal]));
+            }
+            foreach ((array)$route->method as $method) {
+                // Only the keys are read, so storing false is an equivalent mutant.
+                // @infection-ignore-all
+                $allowed[$method] = true;
+            }
+        }
+
+        if ($allowed === []) {
+            return $this->responseFactory->createResponse(404);
+        }
+
+        // As Jagua answers it: OPTIONS (compared as sent) with no OPTIONS route gets a 200 that lists the methods
+        return $this->responseFactory
+            ->createResponse($request->getMethod() === HttpMethod::OPTIONS->value ? 200 : 405)
+            ->withHeader('Allow', implode(', ', array_keys($allowed)));
+    }
+
+    /**
+     * The handler the route names: the route was registered with [Handler::class, 'handle'], and this builds Handler
+     *
+     * @param int $ordinal The ordinal of the route, a key of MatchResult::$routes
+     */
+    private function handlerOf(int $ordinal): RequestHandlerInterface
+    {
+        /** @var array{class-string<RequestHandlerInterface>, string} $source */
+        $source = $this->router->routeSource($ordinal);
+        [$class] = $source;
+
+        return new $class();
     }
 
     /**
