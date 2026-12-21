@@ -36,7 +36,8 @@
     "matecat/jagua": "dev-refactor/middleware-first",
     "psr/http-message": "^1.1 || ^2.0",
     "psr/http-factory": "^1.0",
-    "psr/http-server-handler": "^1.0"
+    "psr/http-server-handler": "^1.0",
+    "psr/container": "^1.1 || ^2.0"
   },
   "require-dev": {
     "nyholm/psr7": "^1.8",

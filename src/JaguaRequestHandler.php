@@ -18,6 +18,8 @@ use Matecat\Jagua\Router;
 use Matecat\Jagua\Routes\MatchResult;
 use Matecat\Jagua\Routes\Route;
 use Matecat\Jagua\Routes\RouteCacheState;
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -30,25 +32,31 @@ use RuntimeException;
  *
  * Router::match() finds the route; the route names its handler as [Handler::class, 'handle']. The named params of
  * the route become request attributes, as Jagua's dispatch puts them in the named params of its Request, and the
- * handler's response is the answer. The request and the response stay PSR-7: nothing is converted to Jagua's
- * messages.
+ * handler's response is the answer. A PSR-11 container, when given, builds the handlers it has. The request and
+ * the response stay PSR-7: nothing is converted to Jagua's messages.
  *
  * It throws RouterConfigurationException for what it cannot serve: a route cache that makes the route file run on
- * every request, matched Jagua middleware, and a matched route that names no handler.
+ * every request, matched Jagua middleware, a matched route that names no handler, and a container entry for the
+ * handler that is not a RequestHandlerInterface.
  */
 final readonly class JaguaRequestHandler implements RequestHandlerInterface
 {
     /**
      * @param Router                   $router          The router that holds the routes
      * @param ResponseFactoryInterface $responseFactory Builds the answers no route gives
+     * @param ContainerInterface|null  $container       Builds the handlers it has; the others are built directly
+     *                                                  with new, so a handler with constructor arguments needs an
+     *                                                  entry in it
      */
     public function __construct(
         private Router $router,
         private ResponseFactoryInterface $responseFactory,
+        private ?ContainerInterface $container = null,
     ) {
     }
 
     /**
+     * @throws ContainerExceptionInterface
      * @throws InvalidArgumentException
      * @throws RoutePathCompilationException
      * @throws RuntimeException
@@ -72,7 +80,8 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
         $allowed = [];
         foreach ($result->routes as $ordinal => $route) {
             if (isset($result->params[$ordinal])) {
-                $handler = self::handlerFrom($this->router->routeSource($ordinal), $route);
+                $class = self::handlerClass($this->router->routeSource($ordinal), $route);
+                $handler = $this->handlerFor($class);
 
                 return $handler->handle(self::withParams($request, $result->params[$ordinal]));
             }
@@ -125,12 +134,40 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     }
 
     /**
-     * Builds the Handler a route registered with [Handler::class, 'handle'] names, and throws for any other callback
+     * The handler: from the container when it has the class, else built with new
+     *
+     * @param class-string<RequestHandlerInterface> $class The class the route names
+     *
+     * @throws ContainerExceptionInterface
+     */
+    private function handlerFor(string $class): RequestHandlerInterface
+    {
+        if ($this->container === null || !$this->container->has($class)) {
+            return new $class();
+        }
+
+        $handler = $this->container->get($class);
+        if (!$handler instanceof RequestHandlerInterface) {
+            throw new RouterConfigurationException(sprintf(
+                'The container gave %s for %s, which does not implement %s',
+                get_debug_type($handler),
+                $class,
+                RequestHandlerInterface::class,
+            ));
+        }
+
+        return $handler;
+    }
+
+    /**
+     * The Handler class a route registered with [Handler::class, 'handle'] names; throws for any other callback
      *
      * @param string|array{string, string}|null $source The callback of the route, as Router::routeSource() gives it
      * @param Route                             $route  The route, for the message
+     *
+     * @return class-string<RequestHandlerInterface>
      */
-    private static function handlerFrom(string|array|null $source, Route $route): RequestHandlerInterface
+    private static function handlerClass(string|array|null $source, Route $route): string
     {
         if (is_array($source)) {
             [$class, $method] = $source;
@@ -141,7 +178,7 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
                 && is_subclass_of($class, RequestHandlerInterface::class)
                 && (new ReflectionClass($class))->isInstantiable()
             ) {
-                return new $class();
+                return $class;
             }
         }
 

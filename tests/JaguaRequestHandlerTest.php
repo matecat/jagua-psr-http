@@ -13,7 +13,9 @@ namespace Matecat\Jagua\PsrHttp\Tests;
 use InvalidArgumentException;
 use JsonException;
 use Matecat\Jagua\PsrHttp\JaguaRequestHandler;
+use Matecat\Jagua\PsrHttp\RouterConfigurationException;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\EchoHandler;
+use Matecat\Jagua\PsrHttp\Tests\Fixtures\GreetingHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\OtherEchoHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\ThrowingHandler;
 use Matecat\Jagua\Router;
@@ -21,9 +23,13 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
 use RuntimeException;
+use stdClass;
 use Throwable;
 
 #[CoversClass(JaguaRequestHandler::class)]
@@ -324,6 +330,74 @@ final class JaguaRequestHandlerTest extends TestCase
     }
 
     /**
+     * The container builds a handler it has, here one with a constructor argument
+     *
+     * @throws Throwable
+     */
+    public function testTheContainerBuildsAHandlerItHas(): void
+    {
+        $this->router->get('/greet', [GreetingHandler::class, 'handle']);
+        $container = self::container([GreetingHandler::class => new GreetingHandler('hi')]);
+
+        $response = $this->handle($this->request('GET', '/greet'), $container);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('hi', (string)$response->getBody());
+    }
+
+    /**
+     * A handler the container does not have is built with new, as without a container
+     *
+     * @throws Throwable
+     */
+    public function testAHandlerTheContainerLacksIsBuiltDirectly(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+
+        $response = $this->handle($this->request('GET', '/users/7'), self::container([]));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(EchoHandler::class, $response->getHeaderLine('X-Handler'));
+    }
+
+    /**
+     * A container entry that is not a RequestHandlerInterface throws, naming what the container gave and for what
+     *
+     * @throws Throwable
+     */
+    public function testAContainerEntryThatIsNotAHandlerThrows(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+        $container = self::container([EchoHandler::class => new stdClass()]);
+
+        $this->expectException(RouterConfigurationException::class);
+        $this->expectExceptionMessage(
+            'The container gave stdClass for ' . EchoHandler::class . ', which does not implement '
+            . RequestHandlerInterface::class,
+        );
+        $this->handle($this->request('GET', '/users/7'), $container);
+    }
+
+    /**
+     * An exception of the container leaves handle() as it is
+     *
+     * @throws Throwable
+     */
+    public function testAContainerExceptionPropagates(): void
+    {
+        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+        $failure = new class ('container') extends RuntimeException implements ContainerExceptionInterface {
+        };
+
+        try {
+            $this->handle($this->request('GET', '/users/7'), self::container([EchoHandler::class => $failure]));
+            $this->fail('The container exception did not propagate');
+        } catch (ContainerExceptionInterface $e) {
+            $this->assertSame($failure, $e);
+        }
+    }
+
+    /**
      * The response has the status and no body: an answer the request handler built itself
      */
     private function assertEmptyAnswer(int $status, ResponseInterface $response): void
@@ -340,9 +414,46 @@ final class JaguaRequestHandlerTest extends TestCase
     /**
      * @throws Throwable
      */
-    private function handle(ServerRequestInterface $request): ResponseInterface
+    private function handle(ServerRequestInterface $request, ?ContainerInterface $container = null): ResponseInterface
     {
-        return (new JaguaRequestHandler($this->router, $this->factory))->handle($request);
+        return (new JaguaRequestHandler($this->router, $this->factory, $container))->handle($request);
+    }
+
+    /**
+     * A container over an array: get() throws an entry that is a container exception, and returns any other entry
+     *
+     * The handler calls get() only after has(), so get() needs no not-found case.
+     *
+     * @param array<string, object> $entries
+     */
+    private static function container(array $entries): ContainerInterface
+    {
+        return new readonly class ($entries) implements ContainerInterface {
+            /**
+             * @param array<string, object> $entries
+             */
+            public function __construct(private array $entries)
+            {
+            }
+
+            /**
+             * @throws ContainerExceptionInterface
+             */
+            public function get(string $id): object
+            {
+                $entry = $this->entries[$id];
+                if ($entry instanceof ContainerExceptionInterface) {
+                    throw $entry;
+                }
+
+                return $entry;
+            }
+
+            public function has(string $id): bool
+            {
+                return isset($this->entries[$id]);
+            }
+        };
     }
 
     /**
