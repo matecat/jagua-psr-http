@@ -21,7 +21,7 @@
   ],
   "require": {
     "php": ">=8.3",
-    "matecat/jagua": "dev-refactor/middleware-first",
+    "matecat/jagua": "^4.0",
     "psr/http-message": "^1.1 || ^2.0",
     "psr/http-factory": "^1.0",
     "psr/http-server-handler": "^1.0",
@@ -45,8 +45,6 @@
       "Matecat\\Jagua\\PsrHttp\\Tests\\": "tests/"
     }
   },
-  "minimum-stability": "dev",
-  "prefer-stable": true,
   "config": {
     "platform": {
       "php": "8.3.35"
