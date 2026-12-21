@@ -32,7 +32,7 @@ composer require matecat/jagua-psr-http
 Requirements:
 
 - PHP 8.3 or later.
-- `matecat/jagua` with `Router::match()`. Until Jagua 4.0 is tagged, that is the branch `refactor/middleware-first`.
+- `matecat/jagua` 4.x.
 - A PSR-7 and PSR-17 implementation, for example `nyholm/psr7`.
 
 ## Usage
