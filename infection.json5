@@ -12,7 +12,12 @@
         "text": "report/infection/infection.log",
         "html": "report/infection/infection.html",
         "summary": "report/infection/summary.log",
-        "json": "report/infection/infection.json"
+        "json": "report/infection/infection.json",
+        // Full report and badge on dashboard.stryker-mutator.io, sent only from master in CI with the
+        // STRYKER_DASHBOARD_API_KEY env var; anywhere else Infection skips it
+        "stryker": {
+            "report": "master"
+        }
     },
     "tmpDir": "report/infection/tmp",
     "phpUnit": {

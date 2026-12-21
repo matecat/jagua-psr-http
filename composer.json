@@ -19,18 +19,6 @@
       "role": "Maintainer/Developer"
     }
   ],
-  "repositories": [
-    {
-      "type": "path",
-      "url": "/Volumes/Projects/PhpstormProjects/jagua/.claude/worktrees/radix-segment-tree",
-      "options": {
-        "symlink": true,
-        "versions": {
-          "matecat/jagua": "dev-refactor/middleware-first"
-        }
-      }
-    }
-  ],
   "require": {
     "php": ">=8.3",
     "matecat/jagua": "dev-refactor/middleware-first",

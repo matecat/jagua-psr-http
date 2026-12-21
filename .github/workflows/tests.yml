@@ -1,0 +1,161 @@
+# CI for jagua-psr-http: PHPStan and PHPUnit on each supported PHP version, then mutation testing and SonarCloud.
+#
+# Runs on every push to master and on every pull request to master.
+# Required secrets: SONAR_TOKEN (https://sonarcloud.io/account/security) for SonarCloud,
+# STRYKER_DASHBOARD_API_KEY (https://dashboard.stryker-mutator.io) for the mutation badge.
+name: Tests
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: PHP ${{ matrix.php }}, PHPStan and PHPUnit
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php: [ '8.3', '8.4', '8.5' ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: ${{ matrix.php == '8.3' && 'xdebug' || 'none' }}
+          tools: composer:v2
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer packages
+        uses: actions/cache@v5
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php${{ matrix.php }}-composer-${{ hashFiles('composer.json') }}
+          restore-keys: |
+            ${{ runner.os }}-php${{ matrix.php }}-composer-
+
+      # composer.lock is not committed: each run resolves the dependencies again
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-progress --no-interaction
+
+      - name: Run PHPStan
+        run: ./vendor/bin/phpstan analyse --no-progress
+
+      - name: Run PHPUnit
+        env:
+          XDEBUG_MODE: ${{ matrix.php == '8.3' && 'coverage' || 'off' }}
+        run: >-
+          ./vendor/bin/phpunit -d memory_limit=-1 --colors=always
+          ${{ matrix.php == '8.3' && '--coverage-clover=coverage.xml' || '' }}
+
+      - name: Upload coverage artifact
+        if: matrix.php == '8.3'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: coverage.xml
+          retention-days: 1
+
+  # Mutation testing with Infection (config in infection.json5).
+  #   pull_request: mutates only the lines the PR adds or changes and fails below 80% MSI.
+  #   push to master: mutates the whole src/ and fails below 95% MSI, a stricter gate than the 80% per change.
+  mutation:
+    name: Mutation testing (Infection)
+    runs-on: ubuntu-24.04
+    needs: tests
+
+    steps:
+      - name: Checkout repository (full history for --git-diff-base)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: xdebug
+          tools: composer:v2
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer packages
+        uses: actions/cache@v5
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php8.3-composer-${{ hashFiles('composer.json') }}
+          restore-keys: |
+            ${{ runner.os }}-php8.3-composer-
+
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-progress --no-interaction
+
+      - name: Run Infection on changed lines (pull request)
+        if: github.event_name == 'pull_request'
+        env:
+          XDEBUG_MODE: coverage
+        run: >-
+          ./vendor/bin/infection --threads=max --no-progress
+          --git-diff-lines --git-diff-base=origin/${{ github.base_ref }}
+          --min-msi=80 --ignore-msi-with-no-mutations
+
+      - name: Run Infection on the whole source (push)
+        if: github.event_name != 'pull_request'
+        env:
+          XDEBUG_MODE: coverage
+          # Sends the report to the Stryker dashboard (README badge); infection.json5 limits it to master
+          STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
+        run: ./vendor/bin/infection --threads=max --no-progress --min-msi=95
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-report
+          path: |
+            report/infection/
+            !report/infection/tmp/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # SonarCloud: one scan after the tests, with the coverage of PHP 8.3 (config in sonar-project.properties)
+  sonarcloud:
+    name: SonarCloud Analysis
+    runs-on: ubuntu-24.04
+    needs: tests
+    # PRs from forks cannot read the secrets
+    if: >-
+      github.event_name == 'push'
+      || github.event.pull_request.head.repo.full_name == github.repository
+
+    steps:
+      - name: Checkout repository (full history for blame data)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download coverage artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-report
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@v9
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

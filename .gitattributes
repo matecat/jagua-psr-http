@@ -12,3 +12,8 @@
 
 /composer.lock export-ignore
 /composer.phar export-ignore
+
+/infection.json5 export-ignore
+/phpstan.neon export-ignore
+/phpunit.xml.dist export-ignore
+/sonar-project.properties export-ignore
