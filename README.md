@@ -24,18 +24,20 @@
 [license-badge]: https://img.shields.io/packagist/l/matecat/jagua-psr-http.svg
 
 ```php
+use Laminas\HttpHandlerRunner\Emitter\SapiEmitter;
 use Matecat\Jagua\PsrHttp\JaguaRequestHandler;
 use Matecat\Jagua\Router;
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7Server\ServerRequestCreator;
 
 $router = new Router();
-$router->get('/users/[i:id]', [ShowUser::class, 'handle']);
+$router->get('/users/[i:id]', [ShowUser::class, 'handle']); // ShowUser implements RequestHandlerInterface
 
 $factory = new Psr17Factory();
-$handler = new JaguaRequestHandler($router, $factory);
+$request = (new ServerRequestCreator($factory, $factory, $factory, $factory))->fromGlobals();
 
-// ShowUser implements RequestHandlerInterface
-$response = $handler->handle($factory->createServerRequest('GET', '/users/7'));
+$handler = new JaguaRequestHandler($router, $factory);
+(new SapiEmitter())->emit($handler->handle($request));
 ```
 
 `JaguaRequestHandler` lets a PSR-15 application use the [Jagua](https://github.com/matecat/jagua) router. It takes a
@@ -62,6 +64,10 @@ Requirements:
 - PHP 8.3 or later.
 - `matecat/jagua` 4.x.
 - A PSR-7 and PSR-17 implementation, for example `nyholm/psr7`.
+
+The examples below also use `nyholm/psr7-server`, which builds the request from the PHP superglobals, and
+`laminas/laminas-httphandlerrunner`, which sends the response to the client. Any other package that does the same
+work fits too.
 
 ## Usage
 
@@ -91,18 +97,32 @@ Requirements:
    $router->get('/users/[i:id]', [ShowUser::class, 'handle']);
    ```
 
-3. Build the request handler and call it, or put it at the end of a PSR-15 pipe.
+3. In `index.php`, build the request from the superglobals, pass it to the request handler and send the response.
+   The request handler picks the route from the method and the path of the request: a browser that opens
+   `/users/7` sends `GET /users/7`, the route `/users/[i:id]` matches, and `ShowUser` answers `User 7`.
 
    ```php
+   use Laminas\HttpHandlerRunner\Emitter\SapiEmitter;
    use Matecat\Jagua\PsrHttp\JaguaRequestHandler;
    use Nyholm\Psr7\Factory\Psr17Factory;
+   use Nyholm\Psr7Server\ServerRequestCreator;
 
    $factory = new Psr17Factory();
-   $handler = new JaguaRequestHandler($router, $factory);
+   $request = (new ServerRequestCreator($factory, $factory, $factory, $factory))->fromGlobals();
 
-   $response = $handler->handle($factory->createServerRequest('GET', '/users/7'));
-   // 200, body "User 7"
+   $handler = new JaguaRequestHandler($router, $factory);
+   (new SapiEmitter())->emit($handler->handle($request));
    ```
+
+   In a PSR-15 application, put the request handler at the end of the middleware pipe instead: the pipe passes
+   the request on to it.
+
+A test can build the request by hand and check the response:
+
+```php
+$response = $handler->handle($factory->createServerRequest('GET', '/users/7'));
+// 200, body "User 7"
+```
 
 A route must name its handler as `[Handler::class, 'handle']`, with the method name in lower case. Any other callback
 throws `RouterConfigurationException`: a closure, a `'Class::method'` string, another method, or a class that does
