@@ -1,14 +1,42 @@
 # Jagua PSR-HTTP
 
-[![Tests](https://github.com/matecat/jagua-psr-http/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/matecat/jagua-psr-http/actions/workflows/tests.yml)
-[![License](https://img.shields.io/packagist/l/matecat/jagua-psr-http.svg)](https://packagist.org/packages/matecat/jagua-psr-http)
-[![Packagist](https://img.shields.io/packagist/v/matecat/jagua-psr-http.svg)](https://packagist.org/packages/matecat/jagua-psr-http)
-[![Installs](https://img.shields.io/packagist/dt/matecat/jagua-psr-http.svg)](https://packagist.org/packages/matecat/jagua-psr-http/stats)
-[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=matecat_jagua-psr-http&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=matecat_jagua-psr-http)
-[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=matecat_jagua-psr-http&metric=coverage)](https://sonarcloud.io/summary/new_code?id=matecat_jagua-psr-http)
-[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=matecat_jagua-psr-http&metric=reliability_rating)](https://sonarcloud.io/summary/new_code?id=matecat_jagua-psr-http)
-[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=matecat_jagua-psr-http&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=matecat_jagua-psr-http)
-[![Mutation testing badge](https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2Fmatecat%2Fjagua-psr-http%2Fmaster)](https://dashboard.stryker-mutator.io/reports/github.com/matecat/jagua-psr-http/master)
+**Jagua routes behind a PSR-15 request handler.**
+
+[![Tests][tests-badge]][tests]
+[![Coverage][coverage-badge]][sonar]
+[![Mutation score][mutation-badge]][mutation]
+[![Quality Gate][gate-badge]][sonar]
+[![PHP 8.3+][php-badge]][packagist]
+[![Packagist][version-badge]][packagist]
+[![License][license-badge]][license]
+
+[tests]: https://github.com/matecat/jagua-psr-http/actions/workflows/tests.yml
+[tests-badge]: https://github.com/matecat/jagua-psr-http/actions/workflows/tests.yml/badge.svg?branch=master
+[sonar]: https://sonarcloud.io/summary/new_code?id=matecat_jagua-psr-http
+[coverage-badge]: https://sonarcloud.io/api/project_badges/measure?project=matecat_jagua-psr-http&metric=coverage
+[gate-badge]: https://sonarcloud.io/api/project_badges/measure?project=matecat_jagua-psr-http&metric=alert_status
+[mutation]: https://dashboard.stryker-mutator.io/reports/github.com/matecat/jagua-psr-http/master
+[mutation-badge]: https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2Fmatecat%2Fjagua-psr-http%2Fmaster
+[php-badge]: https://img.shields.io/badge/php-8.3%2B-777BB4?logo=php&logoColor=white
+[packagist]: https://packagist.org/packages/matecat/jagua-psr-http
+[version-badge]: https://img.shields.io/packagist/v/matecat/jagua-psr-http.svg
+[license]: LICENSE.md
+[license-badge]: https://img.shields.io/packagist/l/matecat/jagua-psr-http.svg
+
+```php
+use Matecat\Jagua\PsrHttp\JaguaRequestHandler;
+use Matecat\Jagua\Router;
+use Nyholm\Psr7\Factory\Psr17Factory;
+
+$router = new Router();
+$router->get('/users/[i:id]', [ShowUser::class, 'handle']);
+
+$factory = new Psr17Factory();
+$handler = new JaguaRequestHandler($router, $factory);
+
+// ShowUser implements RequestHandlerInterface
+$response = $handler->handle($factory->createServerRequest('GET', '/users/7'));
+```
 
 `JaguaRequestHandler` lets a PSR-15 application use the [Jagua](https://github.com/matecat/jagua) router. It takes a
 PSR-7 request, finds the Jagua route that matches it, and returns the response of the handler class the route names.
@@ -173,4 +201,4 @@ Its message names routes, classes and the route cache state. Write it to the log
 
 ## License
 
-MIT.
+MIT. See [LICENSE.md](LICENSE.md).
