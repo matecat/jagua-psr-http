@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 1.0.1 (2026-12-22)
+
+### Bug fixes
+
+- With `matecat/jagua` 4.0.1, every `JaguaRequestHandler::handle()` call threw `Error: Undefined constant
+  Matecat\Jagua\Routes\RouteCacheState::ReplayClosures`. Jagua 4.0 renamed the route cache states `ReplayClosures`
+  and `ReplaySetup` to `CacheWithClosures` and `CacheWithSetup`; the request handler now uses the new names.
+
 ## 1.0.0 (2026-12-21)
 
 First release. It requires PHP 8.3 or later and `matecat/jagua` 4.x.
