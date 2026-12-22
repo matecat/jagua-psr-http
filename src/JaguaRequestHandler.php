@@ -133,12 +133,13 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     /**
      * Throws when the route cache makes the route file run on every request
      *
-     * Off and Record run it as any app without a cache does, and Warm skips it. The two Replay states load the cache
-     * and still run the route file, to register its closure routes or its setup calls: the cache saves nothing.
+     * Off and Record run it as any app without a cache does, and Warm skips it. CacheWithClosures and CacheWithSetup
+     * load the cache and still run the route file, to register its closure routes or its setup calls: the cache saves
+     * nothing.
      */
     private static function rejectReplayedRouteFile(RouteCacheState $state): void
     {
-        if ($state === RouteCacheState::ReplayClosures || $state === RouteCacheState::ReplaySetup) {
+        if ($state === RouteCacheState::CacheWithClosures || $state === RouteCacheState::CacheWithSetup) {
             throw new RouterConfigurationException(sprintf(
                 'The route cache is in state %s: the route file runs on every request. Remove closure routes and'
                 . ' the onError(), onHttpError(), afterDispatch() and setLazyCallbackFactory() calls',

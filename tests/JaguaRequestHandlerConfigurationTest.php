@@ -116,11 +116,11 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
         $extras = [
             'closure route' => [
                 static fn(Router $router) => $router->get('/debug', static fn() => ''),
-                RouteCacheState::ReplayClosures,
+                RouteCacheState::CacheWithClosures,
             ],
             'setup call' => [
                 static fn(Router $router) => $router->onError(static fn() => null),
-                RouteCacheState::ReplaySetup,
+                RouteCacheState::CacheWithSetup,
             ],
         ];
         $rows = [];
