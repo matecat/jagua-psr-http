@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## 1.0.2 (unreleased)
+## 1.0.2 (2026-12-22)
 
 It requires `matecat/jagua` 4.0.2 or later.
 
