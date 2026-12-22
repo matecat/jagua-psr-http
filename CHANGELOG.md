@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 1.0.2 (unreleased)
+
+It requires `matecat/jagua` 4.0.2 or later.
+
+### Features
+
+- A route may name its handler with the class alone: `$router->get('/users/[i:id]', ShowUser::class)` means the same as
+  `[ShowUser::class, 'handle']`, which still works. The route cache stays warm with both forms.
+
 ## 1.0.1 (2026-12-22)
 
 ### Bug fixes

@@ -31,7 +31,7 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7Server\ServerRequestCreator;
 
 $router = new Router();
-$router->get('/users/[i:id]', [ShowUser::class, 'handle']); // ShowUser implements RequestHandlerInterface
+$router->get('/users/[i:id]', ShowUser::class); // ShowUser implements RequestHandlerInterface
 
 $factory = new Psr17Factory();
 $request = (new ServerRequestCreator($factory, $factory, $factory, $factory))->fromGlobals();
@@ -62,7 +62,7 @@ composer require matecat/jagua-psr-http
 Requirements:
 
 - PHP 8.3 or later.
-- `matecat/jagua` 4.x.
+- `matecat/jagua` 4.0.2 or a later 4.x.
 - A PSR-7 and PSR-17 implementation, for example `nyholm/psr7`.
 
 The examples below also use `nyholm/psr7-server`, which builds the request from the PHP superglobals, and
@@ -88,13 +88,13 @@ work fits too.
    }
    ```
 
-2. Register the route with `[Handler::class, 'handle']`.
+2. Register the route with the handler class.
 
    ```php
    use Matecat\Jagua\Router;
 
    $router = new Router();
-   $router->get('/users/[i:id]', [ShowUser::class, 'handle']);
+   $router->get('/users/[i:id]', ShowUser::class);
    ```
 
 3. In `index.php`, build the request from the superglobals, pass it to the request handler and send the response.
@@ -124,9 +124,10 @@ $response = $handler->handle($factory->createServerRequest('GET', '/users/7'));
 // 200, body "User 7"
 ```
 
-A route must name its handler as `[Handler::class, 'handle']`, with the method name in lower case. Any other callback
-throws `RouterConfigurationException`: a closure, a `'Class::method'` string, another method, or a class that does
-not implement `RequestHandlerInterface`.
+A route names its handler as `Handler::class`. `[Handler::class, 'handle']`, with the method name in lower case, means
+the same. Any other callback throws `RouterConfigurationException`: a closure, a static `'Class::method'` string,
+another method, or a class that does not implement `RequestHandlerInterface`. Jagua refuses a `'Class::method'` string
+for a method that is not static: `InvalidCallableException` when the route is registered.
 
 ## Route params
 
@@ -206,7 +207,7 @@ Without a route cache, those four calls have no effect on the request handler, a
 - a route cache that runs the route file on every request;
 - a Jagua middleware route that matches the request, such as `respond(null, '*', ...)` or a negated path like
   `'!/admin'`. Use a PSR-15 middleware in the pipe for that work;
-- a matched route that does not name `[Handler::class, 'handle']`, or names a class that does not exist;
+- a matched route that does not name a handler class, or names a class that does not exist;
 - a handler class that `new` cannot build and the container lacks;
 - a container entry that does not implement `RequestHandlerInterface`.
 
