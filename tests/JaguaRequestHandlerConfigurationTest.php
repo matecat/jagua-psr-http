@@ -19,11 +19,13 @@ use Matecat\Jagua\PsrHttp\Tests\Fixtures\AbstractHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\EchoHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\GreetingHandler;
 use Matecat\Jagua\PsrHttp\Tests\Fixtures\NotAHandler;
+use Matecat\Jagua\Exceptions\InvalidCallableException;
 use Matecat\Jagua\Router;
 use Matecat\Jagua\Routes\RouteCacheState;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -65,15 +67,19 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
     /**
      * The second request loads the cache file and skips the route file: the handler serves the route from the cache
      *
+     * @param array{string, string}|string $callback
+     *
      * @throws Throwable
      */
-    public function testAWarmRouteCacheServesTheRoute(): void
+    #[DataProviderExternal(JaguaRequestHandlerTest::class, 'callbacksThatNameAHandler')]
+    public function testAWarmRouteCacheServesTheRoute(array|string $callback): void
     {
-        $first = $this->cachedRouter(self::routeFile(...));
+        $routes = static fn(Router $router) => $router->get('/users/[i:id]', $callback);
+        $first = $this->cachedRouter($routes);
         $this->assertSame(RouteCacheState::Record, $first->routeCacheState());
         $this->assertSame(200, $this->handle($first, '/users/7')->getStatusCode());
 
-        $second = $this->cachedRouter(self::routeFile(...));
+        $second = $this->cachedRouter($routes);
         $this->assertSame(RouteCacheState::Warm, $second->routeCacheState());
 
         $response = $this->handle($second, '/users/7');
@@ -175,27 +181,28 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
     }
 
     /**
-     * A route whose callback is not [Handler::class, 'handle'] throws, naming the route and its callback
+     * A route whose callback is neither Handler::class nor [Handler::class, 'handle'] throws, naming the route and
+     * its callback
      *
-     * @param callable|array{string, string} $callback
+     * @param callable|array{string, string}|string $callback
      *
      * @throws Throwable
      */
     #[DataProvider('callbacksThatAreNotHandlers')]
-    public function testARouteThatDoesNotNameAHandlerThrows(callable|array $callback, string $named): void
+    public function testARouteThatDoesNotNameAHandlerThrows(callable|array|string $callback, string $named): void
     {
         $router = self::apiRouter($callback);
 
         $this->expectException(RouterConfigurationException::class);
         $this->expectExceptionMessage(
-            'Route "/api/users/[i:id]" must name [Handler::class, \'handle\'] with Handler implementing '
-            . RequestHandlerInterface::class . ', not ' . $named,
+            'Route "/api/users/[i:id]" must name Handler::class or [Handler::class, \'handle\'] with Handler'
+            . ' implementing ' . RequestHandlerInterface::class . ', not ' . $named,
         );
         $this->handle($router, '/api/users/7');
     }
 
     /**
-     * @return array<string, array{callable|array{string, string}, string}>
+     * @return array<string, array{callable|array{string, string}|string, string}>
      */
     public static function callbacksThatAreNotHandlers(): array
     {
@@ -205,25 +212,53 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
             'controller method' => [[NotAHandler::class, 'show'], NotAHandler::class . '::show'],
             'method in another case' => [[EchoHandler::class, 'HANDLE'], EchoHandler::class . '::HANDLE'],
             'class without the interface' => [[NotAHandler::class, 'handle'], NotAHandler::class . '::handle'],
+            'bare class without the interface' => [NotAHandler::class, NotAHandler::class],
             'interface that is not a handler' => [[Countable::class, 'handle'], Countable::class . '::handle'],
         ];
     }
 
     /**
-     * A route that names a class that does not exist throws, naming the route and the class
+     * Jagua refuses "Class::method" for a method that is not static when the route is registered
      *
      * @throws Throwable
      */
-    public function testARouteThatNamesAMissingClassThrows(): void
+    public function testAHandlerNamedAsAClassMethodStringIsRefusedAtRegistration(): void
     {
-        $router = self::apiRouter(['App\\Missing\\Handler', 'handle']);
+        $this->expectException(InvalidCallableException::class);
+        self::apiRouter(EchoHandler::class . '::handle');
+    }
+
+    /**
+     * A route that names a class that does not exist throws, naming the route and the class. A function name reads as
+     * a class name
+     *
+     * @param array{string, string}|string $callback
+     *
+     * @throws Throwable
+     */
+    #[DataProvider('callbacksThatNameAMissingClass')]
+    public function testARouteThatNamesAMissingClassThrows(array|string $callback, string $class): void
+    {
+        $router = self::apiRouter($callback);
 
         $this->expectException(RouterConfigurationException::class);
         $this->expectExceptionMessage(
-            'Route "/api/users/[i:id]" names App\\Missing\\Handler, which does not exist: check the class name and'
+            'Route "/api/users/[i:id]" names ' . $class . ', which does not exist: check the class name and'
             . ' the autoloader',
         );
         $this->handle($router, '/api/users/7');
+    }
+
+    /**
+     * @return array<string, array{array{string, string}|string, string}>
+     */
+    public static function callbacksThatNameAMissingClass(): array
+    {
+        return [
+            'class and method' => [['App\\Missing\\Handler', 'handle'], 'App\\Missing\\Handler'],
+            'bare class' => ['App\\Missing\\Handler', 'App\\Missing\\Handler'],
+            'function' => ['phpversion', 'phpversion'],
+        ];
     }
 
     /**
@@ -269,11 +304,11 @@ final class JaguaRequestHandlerConfigurationTest extends TestCase
     /**
      * A Router with one route, /users/[i:id] in a with('/api') block, to the callback
      *
-     * @param callable|array{string, string} $callback
+     * @param callable|array{string, string}|string $callback
      *
      * @throws InvalidArgumentException
      */
-    private static function apiRouter(callable|array $callback): Router
+    private static function apiRouter(callable|array|string $callback): Router
     {
         $router = new Router();
         $router->with('/api', static fn(Router $router) => $router->get('/users/[i:id]', $callback));

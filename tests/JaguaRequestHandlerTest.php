@@ -54,17 +54,31 @@ final class JaguaRequestHandlerTest extends TestCase
     /**
      * A GET with a param reaches the handler the route names, with the param as an attribute
      *
+     * @param array{string, string}|string $callback
+     *
      * @throws Throwable
      */
-    public function testAMatchedRouteRunsItsHandlerWithTheParams(): void
+    #[DataProvider('callbacksThatNameAHandler')]
+    public function testAMatchedRouteRunsItsHandlerWithTheParams(array|string $callback): void
     {
-        $this->router->get('/users/[i:id]', [EchoHandler::class, 'handle']);
+        $this->router->get('/users/[i:id]', $callback);
 
         $response = $this->handle($this->request('GET', '/users/7'));
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame(EchoHandler::class, $response->getHeaderLine('X-Handler'));
         $this->assertSame(['id' => '7'], self::attributes($response));
+    }
+
+    /**
+     * @return array<string, array{array{string, string}|string}>
+     */
+    public static function callbacksThatNameAHandler(): array
+    {
+        return [
+            'class and method' => [[EchoHandler::class, 'handle']],
+            'bare class' => [EchoHandler::class],
+        ];
     }
 
     /**
@@ -368,6 +382,27 @@ final class JaguaRequestHandlerTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame(EchoHandler::class, $response->getHeaderLine('X-Handler'));
+    }
+
+    /**
+     * The container builds a handler named with its class alone, also an abstract one
+     *
+     * @throws Throwable
+     */
+    public function testTheContainerBuildsABareHandlerClass(): void
+    {
+        $this->router->get('/greet', GreetingHandler::class);
+        $this->router->get('/users/[i:id]', AbstractHandler::class);
+        $container = self::container([
+            GreetingHandler::class => new GreetingHandler('hi'),
+            AbstractHandler::class => new EchoHandler(),
+        ]);
+
+        $greeting = $this->handle($this->request('GET', '/greet'), $container);
+        $user = $this->handle($this->request('GET', '/users/7'), $container);
+
+        $this->assertSame('hi', (string)$greeting->getBody());
+        $this->assertSame(EchoHandler::class, $user->getHeaderLine('X-Handler'));
     }
 
     /**

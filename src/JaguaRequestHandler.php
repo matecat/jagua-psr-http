@@ -31,10 +31,10 @@ use RuntimeException;
 /**
  * Dispatches a PSR-7 request to the RequestHandlerInterface class its Jagua route names
  *
- * Router::match() finds the route; the route names its handler as [Handler::class, 'handle']. The named params of
- * the route become request attributes, as Jagua's dispatch puts them in the named params of its Request, and the
- * handler's response is the answer. A PSR-11 container, when given, builds the handlers it has. The request and
- * the response stay PSR-7: nothing is converted to Jagua's messages.
+ * Router::match() finds the route; the route names its handler as Handler::class, or as [Handler::class, 'handle'],
+ * which means the same. The named params of the route become request attributes, as Jagua's dispatch puts them in the
+ * named params of its Request, and the handler's response is the answer. A PSR-11 container, when given, builds the
+ * handlers it has. The request and the response stay PSR-7: nothing is converted to Jagua's messages.
  *
  * It throws RouterConfigurationException for what it cannot serve: a route cache that makes the route file run on
  * every request, matched Jagua middleware, a matched route that names no handler or a class that does not exist, a
@@ -202,7 +202,8 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
     }
 
     /**
-     * The Handler class a route registered with [Handler::class, 'handle'] names; throws for any other callback
+     * The Handler class a route registered with Handler::class or [Handler::class, 'handle'] names; throws for any
+     * other callback
      *
      * @param string|array{string, string}|null $source The callback of the route, as Router::routeSource() gives it
      * @param Route $route The route, for the message
@@ -212,8 +213,10 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
      */
     private static function handlerClass(string|array|null $source, Route $route): ReflectionClass
     {
-        if (is_array($source)) {
-            [$class, $method] = $source;
+        // Handler::class alone means [Handler::class, 'handle']; a "Class::method" string names a static method
+        $callback = is_string($source) && !str_contains($source, '::') ? [$source, 'handle'] : $source;
+        if (is_array($callback)) {
+            [$class, $method] = $callback;
             // Only the exact name "handle" is accepted, as the message says, though PHP would call "HANDLE" too
             if ($method === 'handle' && is_subclass_of($class, RequestHandlerInterface::class)) {
                 return new ReflectionClass($class);
@@ -229,7 +232,7 @@ final readonly class JaguaRequestHandler implements RequestHandlerInterface
         }
 
         throw new RouterConfigurationException(sprintf(
-            'Route "%s" must name [Handler::class, \'handle\'] with Handler implementing %s, not %s',
+            'Route "%s" must name Handler::class or [Handler::class, \'handle\'] with Handler implementing %s, not %s',
             self::pathOf($route),
             RequestHandlerInterface::class,
             is_array($source) ? implode('::', $source) : ($source ?? 'a closure or an object'),
